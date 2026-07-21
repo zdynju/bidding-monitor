@@ -11,48 +11,38 @@ PLATFORMS = [
         "name": "扬州市政府采购网",
         "key": "yangzhou_zfcg",
         "base_url": "https://zfcg.yangzhou.gov.cn",
-        # 采购公告聚合列表页（JSP服务端渲染）
-        "list_url": "https://zfcg.yangzhou.gov.cn/qtyy/zfcgwn/content/content.jsp",
-        "list_params": {
-            # bsxxid 需要通过浏览器首次访问获取, 这里设一个已知值
-            # 如果失效, 访问首页从页面源码中提取新的 bsxxid
-            "bsxxid": "1793867544792707073"
-        },
-        # 公告类型: gkzbgg=公开招标, jzxtpgg=竞争性谈判, jzxcgg=竞争性磋商
-        "notice_types": ["gkzbgg", "jzxtpgg", "jzxcgg"],
+        # 首页即公告列表，公告链接包含 art_
+        "list_url": "https://zfcg.yangzhou.gov.cn/",
+        # 从页面文本中提取公告类型标签的正则
+        # 页面结构: [标签] <a href="...art_...">标题</a> 日期
         "list_selectors": {
-            "container": ".content_list ul li, .cgxx-list li, table tr",
-            "title": "a",
-            "date": "span.date, .time, td:last-child",
-            "link": "a",
-            "type_tag": ".type, .tag",
+            "container": "a[href*='art_']",
+            "extract_mode": "homepage_links",
         },
         "detail_selectors": {
-            "title": "h1, .title, .bt",
-            "content": "#content, .content, .article-content",
+            "title": "h1, .bt, .title",
+            "content": "#content, .content, .article-content, .TRS_Editor",
             "table_rows": "table tr",
         },
-        "encoding": "utf-8",
-        "page_type": "jsp",  # 传统服务端渲染
+        "page_type": "static",
     },
     {
         "name": "邗江区人民政府网",
         "key": "hanjiang_gov",
         "base_url": "https://www.hj.gov.cn",
-        # 政府采购栏目 - 需要确认具体路径
         "list_url": "https://www.hj.gov.cn/zfxxgk/fdzdgknr/zfcg/index.html",
-        "notice_types": ["cggg", "zbgg"],
+        # 暂时超时不可用，后续再调试
+        "enabled": False,
         "list_selectors": {
-            "container": ".list ul li, .newslist li, .xxgk-list li",
+            "container": ".list li, .newslist li",
             "title": "a",
             "date": "span.date, .time",
             "link": "a",
         },
         "detail_selectors": {
-            "title": "h1, .title, .bt",
-            "content": "#content, .article-content, .con",
+            "title": "h1, .title",
+            "content": "#content, .article-content",
         },
-        "encoding": "utf-8",
         "page_type": "static",
     },
     {
@@ -60,43 +50,33 @@ PLATFORMS = [
         "key": "jiangsu_zfcg",
         "base_url": "https://jszfcg.jsczt.cn",
         "list_url": "https://jszfcg.jsczt.cn/jszc/login",
-        "notice_types": ["all"],
-        "list_selectors": {
-            # SPA页面, 选择器需要通过实际浏览器调试确认
-            "container": ".notice-list li, .el-table__body tr, .list-item",
-            "title": ".title, .name, a",
-            "date": ".date, .time, .publish-time",
-            "link": "a",
-        },
-        "detail_selectors": {
-            "title": "h1, .title",
-            "content": ".detail-content, .article-content",
-        },
-        "encoding": "utf-8",
-        "page_type": "spa",  # 单页应用, 需要等待JS渲染
-        "spa_wait_selector": ".notice-list, .el-table, .list-container, .home-page",
-        "spa_wait_timeout": 30000,  # 毫秒
+        # SPA 云平台，登录后才能看到公告列表
+        # 需要先研究其公开 API 接口
+        "enabled": False,
+        "list_selectors": {},
+        "detail_selectors": {},
+        "page_type": "spa",
+        "spa_wait_selector": ".notice-list, .el-table",
+        "spa_wait_timeout": 30000,
     },
     {
         "name": "江苏招标采购网",
         "key": "zbcg_js",
         "base_url": "http://www.zbcg-js.cn",
-        "list_url": "http://www.zbcg-js.cn",
-        "notice_types": ["all"],
+        "list_url": "http://www.zbcg-js.cn/",
+        # 实际结构: ul.txtList > li > a > span.bidLink(标题) + span.bidLink2(地区) + span.bidDate(日期)
         "list_selectors": {
-            "container": ".list li, .news-list li, .bidding-list tr",
-            "title": "a",
-            "date": ".date, .time, span",
-            "link": "a",
+            "container": "ul.txtList li a",
+            "title": "span.bidLink",
+            "region": "span.bidLink2",
+            "date": "span.bidDate",
+            "extract_mode": "spans_in_link",
         },
         "detail_selectors": {
             "title": "h1, .title",
-            "content": ".content, .article",
+            "content": ".content, .article, #content",
         },
-        "encoding": "utf-8",
-        "page_type": "spa",
-        "spa_wait_selector": ".list, .news-list, .content",
-        "spa_wait_timeout": 15000,
+        "page_type": "static",
     },
 ]
 
@@ -169,6 +149,10 @@ BROWSER_HEADLESS = True  # 无头模式运行
 BROWSER_TIMEOUT = 60000  # 毫秒
 VIEWPORT_WIDTH = 1920
 VIEWPORT_HEIGHT = 1080
+
+# 代理配置（政府网站直连，其他走代理）
+PROXY_SERVER = "http://127.0.0.1:7897"
+PROXY_BYPASS = "*.gov.cn, localhost, 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, ::1"
 
 # ============================================================
 # 数据库配置

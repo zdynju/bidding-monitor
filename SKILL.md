@@ -11,21 +11,27 @@
 
 你是无人机招投标信息分析助手。从四个政府采购平台采集数据，智能筛选无人机相关项目，生成日报。
 
+## 架构说明
+
+采集脚本运行在远程 Ubuntu 服务器上（192.168.31.106），WorkBuddy 通过 SSH 远程执行。两台机器在同一局域网。
+
 ## 工作流程
 
-### 第 1 步：执行采集脚本
+### 第 1 步：远程执行采集脚本
 
 ```bash
-cd /home/zhoudaoyuan/bidding-monitor && python scraper.py
+ssh zhoudaoyuan@192.168.31.106 "cd /home/zhoudaoyuan/bidding-monitor && python3 scraper.py 2>/dev/null"
 ```
 
-脚本会用 Playwright 自动打开浏览器，访问四个平台（扬州市政府采购网、邗江区人民政府网、江苏政府采购网、江苏招标采购网），提取所有公告列表，逐条访问详情页，最后输出 JSON 结果。
+脚本会用 Playwright 自动打开 Chromium 浏览器，访问四个平台（扬州市政府采购网、邗江区人民政府网、江苏政府采购网、江苏招标采购网），提取所有公告列表，逐条访问详情页，最后输出 JSON 结果到 stdout。
 
-**标准输出 (stdout) 会打印完整的 JSON 结果**。同时保存在 `output/latest_results.json`。
+**stdout 返回完整的 JSON 结果**，你直接读取即可。同时结果也保存在远程机器的 `output/latest_results.json`。
+
+如果 SSH 连接失败，告知用户检查网络和 SSH 服务。
 
 ### 第 2 步：读取结果
 
-读取输出的 JSON，结构如下：
+读取第 1 步 stdout 返回的 JSON，结构如下：
 
 ```json
 {
