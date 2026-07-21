@@ -25,6 +25,7 @@ PLATFORMS = [
             "table_rows": "table tr",
         },
         "page_type": "static",
+        "engine": "requests",  # 用 requests+BS4，不用 Playwright
     },
     {
         "name": "邗江区人民政府网",

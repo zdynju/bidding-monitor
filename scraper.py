@@ -11,6 +11,10 @@ import random
 import re
 import hashlib
 from datetime import datetime
+from pathlib import Path
+
+import requests
+from bs4 import BeautifulSoup
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 from config import (
@@ -48,7 +52,8 @@ class BiddingScraper:
             browser = p.chromium.launch(
                 headless=self.headless,
                 args=["--no-sandbox", "--disable-dev-shm-usage",
-                      "--disable-blink-features=AutomationControlled"],
+                      "--disable-blink-features=AutomationControlled",
+                      "--no-proxy-server"],  # 忽略所有系统代理设置
             )
             context = browser.new_context(
                 viewport={"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT},
@@ -79,7 +84,7 @@ class BiddingScraper:
     def _get_handler(self, key):
         """获取平台专属处理器"""
         handlers = {
-            "yangzhou_zfcg": self._scrape_yangzhou_zfcg,
+            "yangzhou_zfcg": self._scrape_yangzhou_requests,  # 改用requests
             "hanjiang_gov": self._scrape_hanjiang,
             "jiangsu_zfcg": self._scrape_jiangsu_zfcg,
             "zbcg_js": self._scrape_zbcg_js,
@@ -87,98 +92,99 @@ class BiddingScraper:
         return handlers.get(key, self._scrape_generic)
 
     # ============================================================
-    # 扬州市政府采购网
-    # 首页即列表页，公告链接特征: href 包含 "art_"
+    # 扬州市政府采购网 (requests + BeautifulSoup)
+    # 静态JSP页面，不需要Playwright
     # ============================================================
 
-    def _scrape_yangzhou_zfcg(self, page, platform):
-        """采集扬州市政府采购网"""
+    def _scrape_yangzhou_requests(self, page, platform):
+        """采集扬州市政府采购网 - requests方案"""
         base_url = platform["base_url"]
-        page.goto(platform["list_url"], wait_until="domcontentloaded", timeout=30000)
-        time.sleep(3)  # 等页面完整加载
 
-        # 找所有 art_ 链接（公告详情页）
-        links = page.query_selector_all("a[href*='art_']")
-        print(f"[INFO] 扬州市政府采购网: 找到 {len(links)} 个公告链接", file=sys.stderr)
+        # 初始化 requests session
+        if not hasattr(self, '_req_session'):
+            self._req_session = requests.Session()
+            self._req_session.trust_env = False
+            self._req_session.headers.update({
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            })
 
-        seen_urls = set()
-        candidates = []  # 先收集所有公告，做标题关键词匹配
-        for link in links:
-            try:
-                title = (link.inner_text() or "").strip()
-                href = link.get_attribute("href") or ""
+        # 列表页
+        resp = self._req_session.get(base_url + '/', timeout=15)
+        resp.encoding = 'utf-8'
+        soup = BeautifulSoup(resp.text, 'html.parser')
 
-                if not title or len(title) < 4:
-                    continue
-                if href in seen_urls:
-                    continue
-                seen_urls.add(href)
-
-                # 补全 URL
-                if href.startswith("/"):
-                    url = base_url.rstrip("/") + href
-                else:
-                    url = href
-
-                # 从父元素或相邻元素提取类型标签和日期
-                parent_text = ""
-                try:
-                    parent = link.evaluate(
-                        "el => el.parentElement?.innerText || ''"
-                    )
-                    if parent:
-                        parent_text = parent[:500]
-                except Exception:
-                    pass
-
-                # 提取公告类型: [xxx公告]
-                type_tag = ""
-                type_match = re.search(r"\[(.+?公告)\]", parent_text)
-                if type_match:
-                    type_tag = type_match.group(1)
-
-                # 提取日期
-                date_str = ""
-                date_match = re.search(
-                    r"(\d{4}[-/]\d{1,2}[-/]\d{1,2})", parent_text
-                )
-                if date_match:
-                    date_str = date_match.group(1)
-
-                notice = {
-                    "title": title,
-                    "url": url,
-                    "date_raw": date_str,
-                    "type_tag": type_tag,
-                    "source_platform": platform["name"],
-                }
-                candidates.append(notice)
-            except Exception as e:
+        candidates = []
+        for a in soup.find_all('a', href=re.compile(r'art_')):
+            title = a.get_text(strip=True)
+            href = a.get('href', '')
+            if not title or len(title) < 4:
                 continue
 
-        print(f"[INFO] 扬州市政府采购网: 收集到 {len(candidates)} 条候选公告", file=sys.stderr)
+            url = base_url.rstrip('/') + href if href.startswith('/') else href
 
-        # 先做标题关键词匹配，再对有匹配的访问详情页
-        matched_urls = set()
-        matched = []
-        unmatched = []
+            parent_text = a.parent.get_text(strip=True) if a.parent else ''
+            type_tag = re.search(r'\[(.+?公告)\]', parent_text)
+            date_str = re.search(r'(\d{4}-\d{2}-\d{2})', parent_text)
+
+            candidates.append({
+                'title': title, 'url': url,
+                'date_raw': date_str.group(1) if date_str else '',
+                'type_tag': type_tag.group(1) if type_tag else '',
+                'source_platform': platform['name'],
+            })
+
+        print(f"[INFO] 扬州市政府采购网: {len(candidates)} 条公告", file=sys.stderr)
+
+        # 标题关键词初筛
+        matched, unmatched = [], []
         for n in candidates:
-            if self._title_match_keywords(n["title"]):
+            if self._title_match_keywords(n['title']):
                 matched.append(n)
-                matched_urls.add(n["url"])
             else:
                 unmatched.append(n)
-        print(f"[INFO] 标题关键词命中: {len(matched)} 条, 非命中: {len(unmatched)} 条", file=sys.stderr)
+        print(f"[INFO] 关键词命中: {len(matched)} 条", file=sys.stderr)
 
-        # 非命中的直接入库（只有标题，无详情）
+        # 非命中直接入库
         for notice in unmatched:
             self._process(notice)
 
-        # 命中的访问详情页后再入库
+        # 命中则获取详情页
         for notice in matched:
             self._random_delay()
-            self._fetch_detail(page, notice, platform)
+            self._requests_fetch_detail(notice)
             self._process(notice)
+
+    def _requests_fetch_detail(self, notice):
+        """用requests获取公告详情页"""
+        try:
+            resp = self._req_session.get(notice['url'], timeout=15)
+            resp.encoding = 'utf-8'
+            soup = BeautifulSoup(resp.text, 'html.parser')
+
+            # 标题: <ucaptitle>
+            ut = soup.find('ucaptitle')
+            if ut:
+                notice['title'] = ut.get_text(strip=True)
+
+            # 正文: .Article
+            article = soup.select_one('.Article')
+            content = article.get_text('\n', strip=True) if article else ''
+            notice['content'] = content[:5000]
+
+            # 提取结构化字段
+            full_text = notice['title'] + '\n' + content
+            fields = notice.get('fields', {})
+            for key, pat in [
+                ('project_no', r'(?:项目编号|采购编号)[：:\s]*([A-Za-z0-9\-]+)'),
+                ('budget', r'(?:预算金额|采购预算|项目预算|预算)[：:\s]*(\d+\.?\d*)\s*(?:万元|元)'),
+                ('deadline', r'(\d{4}[-/]\d{1,2}[-/]\d{1,2}\s*\d{1,2}:\d{2})'),
+            ]:
+                m = re.search(pat, full_text)
+                if m:
+                    fields[key] = m.group(1).strip()
+            notice['fields'] = fields
+        except Exception as e:
+            print(f"[WARN] 详情页获取失败 {notice.get('url','')[:80]}: {e}", file=sys.stderr)
 
     # ============================================================
     # 江苏招标采购网
@@ -467,10 +473,13 @@ class BiddingScraper:
         # stdout 输出 JSON
         print(json.dumps(output, ensure_ascii=False))
 
-        # 保存到文件
-        from pathlib import Path
-        Path("output").mkdir(exist_ok=True)
-        with open("output/latest_results.json", "w", encoding="utf-8") as f:
+        # 保存到文件（latest + 带时间戳的历史）
+        output_dir = Path("output")
+        output_dir.mkdir(exist_ok=True)
+        with open(output_dir / "latest_results.json", "w", encoding="utf-8") as f:
+            json.dump(output, f, ensure_ascii=False, indent=2)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        with open(output_dir / f"result_{timestamp}.json", "w", encoding="utf-8") as f:
             json.dump(output, f, ensure_ascii=False, indent=2)
 
     def _random_delay(self):
